@@ -1,7 +1,7 @@
 /*
  * luna-check rules, ported to JavaScript for the browser.
  *
- * A line-by-line port of luna-check 0.4.0 (MIT,
+ * A line-by-line port of luna-check 0.4.1 (MIT,
  * https://github.com/prasadrandika/luna-check): lexer.py, rules.py,
  * models.py, checks.py, api_checks.py and config.py, plus the
  * "luna-check: ignore" filter and sort order from scanner.py. The model data
@@ -1091,5 +1091,5 @@
     return PY;
   }
 
-  root.LunaCheck = { check: check, detectLanguage: detectLanguage, version: "0.4.0" };
+  root.LunaCheck = { check: check, detectLanguage: detectLanguage, version: "0.4.1" };
 })(typeof window !== "undefined" ? window : this);
