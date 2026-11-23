@@ -1,7 +1,7 @@
 /*
  * luna-check rules, ported to JavaScript for the browser.
  *
- * A line-by-line port of luna-check 0.4.2 (MIT,
+ * A line-by-line port of luna-check 0.5.0 (MIT,
  * https://github.com/prasadrandika/luna-check): lexer.py, rules.py,
  * models.py, checks.py, api_checks.py and config.py, plus the
  * "luna-check: ignore" filter and sort order from scanner.py. The model data
@@ -27,7 +27,7 @@
   var TIKTOKEN_MODEL_URL = "https://github.com/openai/tiktoken/blob/main/tiktoken/model.py";
   var REPLACEMENT = "gpt-6-luna";
   var SHUTDOWN_DATE = "Jan 14, 2027";
-  var HIGH = "high", LOW = "low";
+  var HIGH = "high", MEDIUM = "medium", LOW = "low";
   var OLD_ENCODING = "o200k_base";
 
   var ANTHROPIC_DEPRECATIONS_URL = "https://platform.claude.com/docs/en/about-claude/model-deprecations";
@@ -254,7 +254,8 @@
   // luna-check's data/models.json, which is built from each provider's page.
   var LABEL = {
     openai: "OpenAI API", anthropic: "Claude API", "gemini-api": "Gemini API",
-    vertex: "Vertex AI", azure: "Azure OpenAI", bedrock: "Amazon Bedrock"
+    vertex: "Vertex AI", azure: "Azure OpenAI", bedrock: "Amazon Bedrock",
+    mistral: "Mistral AI API", deepseek: "DeepSeek API", xai: "xAI API", cohere: "Cohere API", groq: "GroqCloud"
   };
   var DEFAULT_OF = { azure: "openai", vertex: "gemini-api" };
   var NOTE_PLATFORMS = { vertex: true };
@@ -302,8 +303,11 @@
     var generic = keys.filter(function (k) { return !isB[k]; });
     var altB = bedrock.map(escapeRe).join("|") || "(?!x)x";
     var altG = generic.map(escapeRe).join("|") || "(?!x)x";
+    var wordIds = {};
+    (data.word_ids || []).forEach(function (w) { wordIds[w] = true; });
     CATALOG_DATA = {
       index: index,
+      wordIds: wordIds,
       regex: new RegExp("(?<![\\w.-])(?:" + BEDROCK_PREFIX + "(" + altB + ")|(" + altG + "))(?![\\w.-])", "g")
     };
     return CATALOG_DATA;
@@ -360,6 +364,31 @@
     }).join("; ");
   }
 
+  // The entry for modelId on platform, or null.
+  function entryOn(platform, modelId) {
+    var found = (modelCatalog().index[modelId || ""] || []).filter(function (ea) { return ea[0].platform === platform; });
+    return found.length ? latest(found)[0] : null;
+  }
+
+  // The entry for modelId if, on its page, it is retired and no longer served.
+  function gone(platform, modelId, now) {
+    var t = entryOn(platform, modelId);
+    return t && t.shutdown && t.shutdown < now && t.behavior === "error" ? t : null;
+  }
+
+  // A note for each listed replacement that has itself been retired since.
+  function retiredReplacements(platform, repl, now) {
+    var notes = [];
+    repl.split(" or ").forEach(function (r) {
+      var t = entryOn(platform, r);
+      if (!t || !t.shutdown || t.shutdown >= now) return;
+      var note = '"' + r + '" was itself retired on ' + fmt(t.shutdown);
+      if (t.behavior === "redirect" && t.routes_to) note += ' and now redirects to "' + t.routes_to + '"';
+      notes.push(note);
+    });
+    return notes.length ? " (Note: " + notes.join("; ") + ".)" : "";
+  }
+
   function report(severity, message, fix, short, source, lowReason) {
     return { severity: severity, message: message, fix: fix, short: short, source: source, lowReason: lowReason || "", replacement: null };
   }
@@ -377,7 +406,7 @@
     var ea = latest(picked.chosen), e = ea[0], alias = ea[1];
     var repl = e.replacement;
     var quoted = repl ? repl.split(" or ").map(function (r) { return '"' + r + '"'; }).join(" or ") : "";
-    var use = repl ? " Replace it with " + quoted + "." : "";
+    var use = repl ? " Replace it with " + quoted + "." + retiredReplacements(picked.platform, repl, now) : "";
     var fix = repl ? "Use " + quoted + " (or read the model name from config)." : "Move to a model the provider still supports.";
     var src = e.source, date = e.shutdown, rep, msg, short, target, verb;
     var subject = alias ? '"' + modelId + '" points to the dated snapshot(s) ' + e.ids.join(", ") + ", which" : '"' + modelId + '"';
@@ -390,17 +419,33 @@
     } else if (!date) {
       msg = '"' + modelId + '" is deprecated' + tag + ", and no shutdown date has been announced yet." + use;
       rep = report(LOW, msg, fix, '"' + modelId + '" deprecated, no date yet', src, "no date yet");
-    } else if (e.after_shutdown === "routes") {
+    } else if (e.behavior === "redirect") {
+      // The request still gets an answer, from a different model: MEDIUM.
       target = e.routes_to;
-      if (date >= now) {
+      var how = e.routes_effort ? ' with "' + e.routes_effort + '" reasoning effort' : "";
+      var dead = gone(picked.platform, target, now);
+      if (date >= now && picked.platform === "gemini-api") {
+        // The Gemini API page asks for a review of breaking API changes first.
         msg = "From " + fmt(date) + ', requests to "' + modelId + '" on the ' + label + ' are routed to "' + target +
           '" and billed at its rates. The ' + label + " page says to review the breaking API changes before then.";
         rep = report(HIGH, msg, "Move to " + (quoted || '"' + target + '"') + " and test it before " + fmt(date) + ".",
           '"' + modelId + '" routed to ' + target + " from " + fmt(date), src);
+      } else if (date >= now) {
+        msg = '"' + modelId + '" retires on ' + fmt(date) + tag + '. After that, requests to it are silently redirected to "' +
+          target + '"' + how + ": a different model, so output and pricing can change." + use;
+        rep = report(MEDIUM, msg, "Choose the model yourself before " + fmt(date) + ": " + (quoted || '"' + target + '"') + ".",
+          '"' + modelId + '" redirects to ' + target + " from " + fmt(date), src);
+      } else if (dead) {
+        msg = '"' + modelId + '" was retired on ' + fmt(date) + tag + ' and redirected to "' + target +
+          '", which itself reached end of life on ' + fmt(dead.shutdown) + ". The " + label +
+          " pages do not say where these requests go now, so they may fail.";
+        rep = report(HIGH, msg, "Move to a model the provider still supports.",
+          '"' + modelId + '" redirected to ' + target + ", which is gone", src);
       } else {
-        msg = "Since " + fmt(date) + ', requests to "' + modelId + '" on the ' + label + ' are served by "' + target + '".';
-        rep = report(LOW, msg, 'Use "' + (repl || target) + '" directly.',
-          '"' + modelId + '" served by ' + target + " since " + fmt(date), src, "routed to a newer model");
+        msg = '"' + modelId + '" was retired on ' + fmt(date) + tag + ' and now silently redirects to "' + target + '"' + how +
+          ": a different model, so output and pricing can change.";
+        rep = report(MEDIUM, msg, 'Set the model to "' + target + '" (or another current model) yourself, so you choose the model and its price.',
+          '"' + modelId + '" redirects to ' + target + " since " + fmt(date), src);
       }
     } else if (date >= now) {
       verb = alias ? "shut down" : "shuts down";
@@ -445,7 +490,9 @@
   var ANY_MODEL_RE = new RegExp(
     "^(?:[\\w.-]+/)?(?:[a-z0-9-]+\\.){0,2}(?:gpt-|chatgpt-|o[1-9](?:-|$)|claude-|gemini-|" +
     "text-embedding-|text-davinci|davinci|babbage|dall-e|whisper-|tts-|codex-|llama|mistral|" +
-    "mixtral|command-|deepseek|qwen|grok-|sonar|imagen-|veo-|gemma|nova-|jamba|titan-)[\\w.:@-]*$", "i");
+    "mixtral|command-|deepseek|qwen|grok-|sonar|imagen-|veo-|gemma|nova-|jamba|titan-|" +
+    "open-mi[sx]tral|open-codestral|codestral|magistral|devstral|pixtral|ministral|voxtral|labs-|" +
+    "embed-|rerank-|c4ai-|playai-|kimi-|distil-whisper)[\\w.:@-]*$", "i");
   var CATALOG_MIN = 4;
   var CATALOG_NOTE = "model list";
   var CATALOG_MESSAGE = " (One entry in a list of many model names, so lower priority.)";
@@ -456,7 +503,7 @@
     f.lowReason = rep.lowReason;
     f.source = rep.source;
     f.short = rep.short;
-    if (inCatalog && f.severity === HIGH) {
+    if (inCatalog && (f.severity === HIGH || f.severity === MEDIUM)) {
       f.severity = LOW;
       f.lowReason = CATALOG_NOTE;
       f.message += CATALOG_MESSAGE;
@@ -520,6 +567,17 @@
     return lx.lang === PY && /^\s*(?:not\s+)?in\b/.test(after) && !inSet(lx.prevChar(lit.start), "([{,");
   }
 
+  // What comes right before a string that is a model setting's value:
+  // model="x", "model": "x", Model: "x", default_model = "x", modelName: 'x', model := "x".
+  var MODEL_SETTING = /\b\w*model(?:_?name|_?id)?["'`]?\s*(?::=|=|:)\s*$/i;
+
+  // The string is the whole value of a model setting (an optional provider/ prefix is fine).
+  function isModelSetting(lx, lit, model) {
+    if (!new RegExp("^(?:[\\w.-]+/)?" + escapeRe(model) + "$").test(lit.value)) return false;
+    var lineStart = lx.source.lastIndexOf("\n", lit.start - 1) + 1;
+    return MODEL_SETTING.test(lx.source.slice(lineStart, lit.start));
+  }
+
   function checkModelIds(lx, skipLines) {
     var out = [], seen = {};
     var cc = catalogContainers(lx);
@@ -533,6 +591,8 @@
       var inCatalog = container !== null && container !== undefined && cc.catalogs[container] === true;
       var base = valueOffset(lx, lit);
       findModels(lit.value).forEach(function (m) {
+        // "command", "summarize": everyday words unless set as the model.
+        if (modelCatalog().wordIds[m.id] && !isModelSetting(lx, lit, m.id)) return;
         var line = lx.lineOf(base + m.index);
         var key = line + "|" + m.id;
         if (skipLines[line] || PRICE_RE.test(lx.lineText(line)) || seen[key]) return;
@@ -1041,7 +1101,7 @@
         seen[k] = true;
         var f = modelFinding(p.line, rep, catalogs[p.group] === true);
         f.message += ' (Config key "' + p.key + '".)';
-        if (f.severity === HIGH && rep.replacement && rep.replacement.indexOf(" or ") === -1) {
+        if ((f.severity === HIGH || f.severity === MEDIUM) && rep.replacement && rep.replacement.indexOf(" or ") === -1) {
           f.fix = "Set " + p.key + ' to "' + rep.replacement + '".';
         }
         out.push(f);
@@ -1091,5 +1151,5 @@
     return PY;
   }
 
-  root.LunaCheck = { check: check, detectLanguage: detectLanguage, version: "0.4.2" };
+  root.LunaCheck = { check: check, detectLanguage: detectLanguage, version: "0.5.0" };
 })(typeof window !== "undefined" ? window : this);
