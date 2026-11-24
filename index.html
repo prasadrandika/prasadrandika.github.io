@@ -522,6 +522,11 @@
   <p class="intro">Real migration work on open-source projects. Statuses are as they stand today.</p>
   <ul class="work">
     <li>
+      <div class="proj">kit<span>Mark III Labs · Go</span></div>
+      <div class="found">Moved Kit's default model off Claude Sonnet 4.5 to <code>claude-sonnet-5-5</code> before it retires on Nov 30, 2026, in the CLI, the SDK, <code>auth login</code> and the GitHub workflow. Added tests that fail if a default model is missing or deprecated, and stopped sending sampling settings the new model rejects.</div>
+      <div class="meta stack"><span><span class="status">merged</span><a href="https://github.com/mark3labs/kit/pull/276">PR #276</a></span><span><span class="status">closed as completed</span><a href="https://github.com/mark3labs/kit/issues/275">Issue #275</a></span></div>
+    </li>
+    <li>
       <div class="proj">dsl<span>ProjectDiscovery · Go</span></div>
       <div class="found"><code>llm_prompt</code> defaulted to <code>gpt-4o-mini</code> and the shared client always sent <code>temperature</code>. The maintainer confirmed it, fixed temperature upstream, and opened #382 with my commit. My commit is now part of ProjectDiscovery's dsl.</div>
       <div class="meta stack"><span><span class="status">merged</span><a href="https://github.com/projectdiscovery/dsl/pull/382">PR #382</a></span><span><span class="status">closed as completed</span><a href="https://github.com/projectdiscovery/dsl/issues/381">Issue #381</a></span></div>
@@ -535,11 +540,6 @@
       <div class="proj">ai-scanner<span>0DIN by Mozilla · Ruby</span></div>
       <div class="found">Moved the Anthropic target preset to <code>claude-sonnet-5-5</code>, and fixed response parsing so a reply that starts with a thinking block is still read correctly.</div>
       <div class="meta"><span class="status">merged</span><a href="https://github.com/0din-ai/ai-scanner/pull/221">PR #221</a></div>
-    </li>
-    <li>
-      <div class="proj">kit<span>Mark III Labs · Go</span></div>
-      <div class="found">Moved all built-in defaults off Claude Sonnet 4.5 to <code>claude-sonnet-5-5</code>, with tests that fail if a default model is ever marked deprecated.</div>
-      <div class="meta"><span class="status">open</span><a href="https://github.com/mark3labs/kit/pull/273">PR #273</a></div>
     </li>
     <li>
       <div class="proj">openrisk<span>ProjectDiscovery · Go</span></div>
